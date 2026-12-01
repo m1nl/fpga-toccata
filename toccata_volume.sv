@@ -20,7 +20,7 @@ module toccata_volume (
 
 // Fixed-point representation of the attenuation factor
 parameter FIXED_ATTEN_FACTOR   = 16'sd27553; // Fixed-point representation of 0.8409
-parameter FIXED_ONE            = 16'sd32768; // Fixed-point representation of 1.0 or 2^15
+parameter FIXED_ONE            = 17'sd32768; // Fixed-point representation of 1.0 or 2^15
 
 parameter integer ATTEN_LEVELS = 64; // 6 bits for attenuation level
 
