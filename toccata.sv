@@ -132,19 +132,17 @@ logic       hwr_;           // HWR edge detect
 
 logic [5:0] auto_callibration; // auto callibration counter
 
-// interrupt change registers
-struct {
-    logic rst;
-    logic wr_en;
-    logic rd_en;
-    logic [7:0] data_in;
-    logic full;
-    logic empty;
-    logic half_full;
-    logic half_empty;
-    logic [7:0] data_out;
-    logic endata;
-} fifo;
+// Playback FIFO signals. Keep the CPU write registers separate from module outputs.
+logic       fifo_rst;
+logic       fifo_wr_en;
+logic [7:0] fifo_data_in;
+wire        fifo_rd_en;
+wire        fifo_full;
+wire        fifo_empty;
+wire        fifo_half_full;
+wire        fifo_half_empty;
+wire  [7:0] fifo_data_out;
+wire        fifo_endata;
 
 /*
  * The Toccata board consists of: GALs for ZBus AutoConfig(tm) glue, GALs
@@ -184,13 +182,13 @@ toccata_playback #(
     .css(ad.css),
 
     .rst_fifo(fifo_rst_playback),
-    .rd_en(fifo.rd_en),
-    .data_in(fifo.data_out),
-    .empty(fifo.empty),
+    .rd_en(fifo_rd_en),
+    .data_in(fifo_data_out),
+    .empty(fifo_empty),
 
     .ldata(playback_left),
     .rdata(playback_right),
-    .endata(fifo.endata)
+    .endata(fifo_endata)
 );
 
 // Dummy Toccata audio capture module
@@ -245,15 +243,15 @@ toccata_fifo #(
     .FIFO_DEPTH(1024)
 ) myfifo (
     .clk(clk),
-    .rst(fifo.rst | fifo_rst_playback),
-    .wr_en(fifo.wr_en),
-    .rd_en(fifo.rd_en || loc_rd_en),
-    .data_in(fifo.data_in),
-    .full(fifo.full),
-    .empty(fifo.empty),
-    .half_full(fifo.half_full),
-    .half_empty(fifo.half_empty),
-    .data_out(fifo.data_out)
+    .rst(fifo_rst | fifo_rst_playback),
+    .wr_en(fifo_wr_en),
+    .rd_en(fifo_rd_en || loc_rd_en),
+    .data_in(fifo_data_in),
+    .full(fifo_full),
+    .empty(fifo_empty),
+    .half_full(fifo_half_full),
+    .half_empty(fifo_half_empty),
+    .data_out(fifo_data_out)
 );
 
 always_comb begin
@@ -282,7 +280,7 @@ always_comb begin
     ad.aci = ad1848_regs[11][5];
 
     // Detect changes in the signals that generate interrupts
-    // fifo_play_half_next = {fifo_play_half_[0], fifo.half_empty};
+    // fifo_play_half_next = {fifo_play_half_[0], fifo_half_empty};
     // fifo_cap_half_next = {fifo_cap_half_[0], cap.half_full};
     acal_next = {acal_[0], ad.acal};
     hsync_next = {hsync_[0], hsync};
@@ -294,9 +292,9 @@ end
 
 
 always_ff @(posedge clk) begin
-    fifo.wr_en <= 1'b0;
+    fifo_wr_en <= 1'b0;
     loc_rd_en <= 1'b0;
-    fifo.rst <= 1'b0;
+    fifo_rst <= 1'b0;
     write_second_byte <= 1'b0;
 
     // Edge detect registers write
@@ -319,7 +317,7 @@ always_ff @(posedge clk) begin
             ad1848_regs[i] <= ad1848_reset_reg[i];
         end
         // Reset the FIFO
-        fifo.rst <= 1'b1;
+        fifo_rst <= 1'b1;
         ad1848_index <= ad1848_reset_index;
         data_out <= 16'h0000;
         irq_reg <= 8'h80;
@@ -334,7 +332,7 @@ always_ff @(posedge clk) begin
         hsync_ <= hsync_next;
 
         // Play half empty interrupt
-        if (fifo.half_empty && toc_status[STATUS_FIFO_PLAY] == 1'b1 && toc_status[STATUS_PLAY_INTENA] == 1'b1) begin
+        if (fifo_half_empty && toc_status[STATUS_FIFO_PLAY] == 1'b1 && toc_status[STATUS_PLAY_INTENA] == 1'b1) begin
             irq_reg[IRQ_PLAY_HALF] <= 1'b1; // Half empty interrupt
         end
         // Capture half full interrupt
@@ -348,7 +346,7 @@ always_ff @(posedge clk) begin
         end
 
         // Set Playback Underrun bit when FIFO is empty
-        ad1848_regs[11][6] <= fifo.empty;
+        ad1848_regs[11][6] <= fifo_empty;
         // Set Capture overrun bit when FIFO is full
         ad1848_regs[11][7] <= cap.full;
 
@@ -371,8 +369,8 @@ always_ff @(posedge clk) begin
         // This is to handle 16-bit writes
         if (write_second_byte == 1'b1) begin
             // Write second byte to the FIFO
-            fifo.wr_en <= 1'b1;
-            fifo.data_in <= second_byte;
+            fifo_wr_en <= 1'b1;
+            fifo_data_in <= second_byte;
             write_second_byte <= 1'b0;
         end else if (sel == 1'b1) begin
             // When selected start answering
@@ -387,7 +385,7 @@ always_ff @(posedge clk) begin
                         // If the reset bit is set, stop codec, reset fifo
                         if (din_byte[STATUS_RESET] == 1'b1) begin
                             // Reset the card, and stop playback
-                            fifo.rst <= 1'b1;
+                            fifo_rst <= 1'b1;
                             irq_reg <= 8'h80; // Clear all interrupts
 
                             // Reset registers
@@ -407,7 +405,7 @@ always_ff @(posedge clk) begin
                             // Reset the buffer
                             if (din_byte == 8'h01) begin // STATUS_ACTIVE
                                 // Activate card
-                                fifo.rst <= 1'b1; // Start with a clean FIFO
+                                fifo_rst <= 1'b1; // Start with a clean FIFO
                                 irq_reg <= 8'h80; // Clear all interrupts
                             end
 
@@ -425,13 +423,13 @@ always_ff @(posedge clk) begin
                     CODEC_FIFO: begin // 'h20xx - FIFO register
                         // TODO: Evaluate later, STATUS_FIFO_PLAY should be taken into account
                         // but driver initialization seems to indicate not??
-                        // if (toc_status[STATUS_FIFO_PLAY] == 1'b1 && fifo.full == 1'b0) begin
-                        // if (fifo.full) begin
+                        // if (toc_status[STATUS_FIFO_PLAY] == 1'b1 && fifo_full == 1'b0) begin
+                        // if (fifo_full) begin
                         // Write value only when presented in the lower byte
                         if (lwr == 1'b1 && lwr_ == 1'b0) begin
                             // Write byte to the FIFO
-                            fifo.wr_en <= 1'b1;
-                            fifo.data_in <= data_in[7:0];
+                            fifo_wr_en <= 1'b1;
+                            fifo_data_in <= data_in[7:0];
                         end
 
                         if (hwr == 1'b1 && hwr_ == 1'b0) begin
@@ -460,8 +458,8 @@ always_ff @(posedge clk) begin
                             case (ad1848_index[3:0])
                                 4'h3: begin
                                     // PIO register
-                                    fifo.wr_en <= 1'b1;
-                                    fifo.data_in <= data_in[7:0];
+                                    fifo_wr_en <= 1'b1;
+                                    fifo_data_in <= data_in[7:0];
                                 end
                                 4'hc: begin
                                 // Ignore
@@ -493,10 +491,10 @@ always_ff @(posedge clk) begin
                     CODEC_FIFO: begin // 20xx - FIFO register
                         if (ad.cen == 0) begin
                             // When not recording, return current byte in the playback FIFO
-                            if (fifo.empty == 1'b0 && rd_ == 1'b0) begin
+                            if (fifo_empty == 1'b0 && rd_ == 1'b0) begin
                                 loc_rd_en <= 1'b1;
                             end
-                            data_out <= {8'h00, fifo.data_out};
+                            data_out <= {8'h00, fifo_data_out};
                         end else begin
                             // Return dummy value from record module
                             data_out <= {8'h00, cap.data_out};
